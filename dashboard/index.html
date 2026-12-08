@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Token Radar v2 — Huber size-curve value × peer odds</title><link rel="stylesheet" href="app.css"></head>
+<title>Token Radar v3 — evidence-first pre-token launch radar</title><link rel="stylesheet" href="app.css"></head>
 <body><header id="cover"></header>
 <main>
 <section class="controls">
@@ -7,8 +7,11 @@
 <select id="verdict"><option value="">All verdicts</option><option>FARM</option><option>MARGINAL</option><option>SKIP</option></select>
 <select id="cat"><option value="">All categories</option></select>
 <label><input type="checkbox" id="watch"> Watchlist only (40)</label>
+<label class="slider">Pool <input id="pool" type="range" min="1" max="10" step="0.5" value="4"> <b id="poolv">4%</b></label>
+<label class="slider">Deposit ×<input id="depscale" type="range" min="0.25" max="4" step="0.25" value="1"> <b id="depv">1×</b></label>
 <button id="csv">Export CSV</button><button id="json">Export JSON</button>
 </section>
+<section id="compare"></section>
 <section id="board"></section>
 <section id="ledger"></section>
 </main>

@@ -1,4 +1,4 @@
-// Token Radar v2 entrypoint.
+// Token Radar v3 entrypoint.
 // Reads the sealed snapshot, builds the radar, and writes the board,
 // dossier, dashboard bundle and screenshots into the output directory.
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

@@ -1,4 +1,4 @@
-// Token Radar v2 model: every number below is computed from the sealed snapshot at run time.
+// Token Radar v3 model: every number below is computed from the sealed snapshot at run time.
 // Value: Huber-robust size curve log(mcap) ~ a + b*log(TVL) fitted on traded peers, tested held-out twice.
 // Odds: logistic peer model for "a token is recorded" on the same eligible universe, tested held-out twice.
 // Rank score = implied launch value x token odds x damped 4-week carry; bootstrap refits give rank ranges.
@@ -75,35 +75,56 @@ export function buildRadar(snap: Snapshot) {
   const rankedPool = lanes.filter((x) => x.lane === 'ranked').map((x) => x.p);
   const traded = lanes.filter((x) => x.lane === 'traded').map((x) => x.p);
   const setAside = lanes.filter((x) => x.lane.startsWith('set-aside'));
-  const peers = traded.filter((p) => p.mcap_usd && p.mcap_usd > 0 && p.tvl_usd > 0);
+  const peers = traded.filter((p) => p.mcap_usd && p.mcap_usd > 0 && p.tvl_usd > 0 && !EXCLUDED_CATS.has(p.category ?? '')); // eligible-universe peers only: no bridges/staked/CEX anchors
   const px = peers.map((p) => log10(p.tvl_usd)), py = peers.map((p) => log10(p.mcap_usd!));
   const fit = huberFit(px, py);
-  const valueOf = (p: Protocol, f = fit) => Math.pow(10, f.a + f.b * log10(p.tvl_usd));
+  function catAdjustments(train: Protocol[], f: { a: number; b: number }) {
+    const byCat = new Map<string, number[]>();
+    for (const p of train) { const r = log10(p.mcap_usd!) - (f.a + f.b * log10(p.tvl_usd)); const a = byCat.get(p.category ?? '—') ?? []; a.push(r); byCat.set(p.category ?? '—', a); }
+    const adj = new Map<string, number>();
+    for (const [c, rs] of byCat) adj.set(c, median(rs) * rs.length / (rs.length + 8)); // shrunk category residual, k=8
+    return adj;
+  }
+  const fitAdj = catAdjustments(peers, fit);
+  const valueOf = (p: Protocol, f = fit, adj = fitAdj) => Math.pow(10, f.a + f.b * log10(p.tvl_usd) + (adj.get(p.category ?? '—') ?? 0));
   function valueTest(train: Protocol[], test: Protocol[]) {
     const f = huberFit(train.map((p) => log10(p.tvl_usd)), train.map((p) => log10(p.mcap_usd!)));
-    const errs = test.map((p) => Math.abs(Math.log10(valueOf(p, f) / p.mcap_usd!)));
+    const adj = catAdjustments(train, f);
+    const errs = test.map((p) => Math.abs(Math.log10(valueOf(p, f, adj) / p.mcap_usd!)));
     const base = median(train.map((p) => p.mcap_usd! / p.tvl_usd));
     const baseErrs = test.map((p) => Math.abs(Math.log10((base * p.tvl_usd) / p.mcap_usd!)));
-    return { n: test.length, miss: Math.pow(10, median(errs)), baseMiss: Math.pow(10, median(baseErrs)) };
+    const trainResid = train.map((p) => Math.log10(p.mcap_usd! / valueOf(p, f, adj))).sort((a, b) => a - b);
+    const lo = trainResid[Math.floor(0.1 * (trainResid.length - 1))]!, hi = trainResid[Math.floor(0.9 * (trainResid.length - 1))]!;
+    const covered = test.filter((p) => { const r = Math.log10(p.mcap_usd! / valueOf(p, f, adj)); return r >= lo && r <= hi; }).length;
+    // placebo: same curve, TVL shuffled deterministically across test peers
+    const shuffled = test.map((p, i) => test[(i * 37 + 11) % test.length]!.tvl_usd);
+    const placeboErrs = test.map((p, i) => Math.abs(Math.log10(Math.pow(10, f.a + f.b * log10(shuffled[i]!) + (adj.get(p.category ?? '—') ?? 0)) / p.mcap_usd!)));
+    return { n: test.length, miss: Math.pow(10, median(errs)), baseMiss: Math.pow(10, median(baseErrs)), coverage: covered / test.length, placeboMiss: Math.pow(10, median(placeboErrs)) };
   }
   const vTest1 = valueTest(peers.filter((p) => hash01(p.slug) < 0.7), peers.filter((p) => hash01(p.slug) >= 0.7));
   const byAge = [...peers].sort((a, b) => String(a.listed_at).localeCompare(String(b.listed_at)));
   const vTest2 = valueTest(byAge.slice(0, Math.floor(byAge.length * 0.7)), byAge.slice(Math.floor(byAge.length * 0.7)));
-  const resid = peers.map((p, i) => py[i]! - (fit.a + fit.b * px[i]!)).sort((a, b) => a - b);
+  const resid = peers.map((p) => Math.log10(p.mcap_usd! / valueOf(p))).sort((a, b) => a - b);
   const q = (t: number) => resid[Math.floor(t * (resid.length - 1))] ?? 0;
   const bandLo = Math.pow(10, q(0.1)), bandHi = Math.pow(10, q(0.9));
   const eligible = [...rankedPool, ...traded];
-  const catRate = new Map<string, number>();
-  for (const c of new Set(eligible.map((p) => p.category ?? '—'))) {
-    const inCat = eligible.filter((p) => (p.category ?? '—') === c);
-    catRate.set(c, inCat.filter((p) => p.gecko_id || p.symbol).length / inCat.length);
+  function catRates(subset: Protocol[], labelOf: (p: Protocol) => number = (p) => (p.gecko_id || p.symbol ? 1 : 0)) {
+    const rates = new Map<string, number>();
+    for (const c of new Set(subset.map((p) => p.category ?? '—'))) {
+      const inCat = subset.filter((p) => (p.category ?? '—') === c);
+      rates.set(c, (inCat.filter((p) => labelOf(p)).length + 1) / (inCat.length + 2)); // Laplace-smoothed, train-only in tests
+    }
+    return rates;
   }
-  const feats = (p: Protocol) => [log10(p.tvl_usd), Math.log10(ageYears(p, asOf) + 0.1), Math.min(p.chains.length, 15), clamp(p.change_7d ?? 0, -40, 40) / 10, catRate.get(p.category ?? '—') ?? 0.5];
+  const catRate = catRates(eligible);
+  const feats = (p: Protocol, rates = catRate) => [log10(p.tvl_usd), Math.log10(ageYears(p, asOf) + 0.1), Math.min(p.chains.length, 15), clamp(p.change_7d ?? 0, -40, 40) / 10, rates.get(p.category ?? '—') ?? 0.5];
   const labels = eligible.map((p) => (p.gecko_id || p.symbol ? 1 : 0));
-  const oddsModel = logisticFit(eligible.map(feats), labels);
-  function oddsTest(trainIdx: number[], testIdx: number[]) {
-    const m = logisticFit(trainIdx.map((i) => feats(eligible[i]!)), trainIdx.map((i) => labels[i]!));
-    const scores = testIdx.map((i) => logisticPred(m, feats(eligible[i]!)));
+  const oddsModel = logisticFit(eligible.map((p) => feats(p)), labels);
+  function oddsTest(trainIdx: number[], testIdx: number[], drop = -1) {
+    const rates = catRates(trainIdx.map((i) => eligible[i]!));
+    const feat = (p: Protocol) => feats(p, rates).map((v, j) => j === drop ? 0 : v);
+    const m = logisticFit(trainIdx.map((i) => feat(eligible[i]!)), trainIdx.map((i) => labels[i]!));
+    const scores = testIdx.map((i) => logisticPred(m, feat(eligible[i]!)));
     const y = testIdx.map((i) => labels[i]!);
     return { n: testIdx.length, auc: auc(scores, y), brier: scores.reduce((s, v, i) => s + (v - y[i]!) ** 2, 0) / y.length };
   }
@@ -111,9 +132,24 @@ export function buildRadar(snap: Snapshot) {
   const oTest1 = oddsTest(idx.filter((i) => hash01(eligible[i]!.slug) < 0.7), idx.filter((i) => hash01(eligible[i]!.slug) >= 0.7));
   const idxByAge = [...idx].sort((a, b) => String(eligible[a]!.listed_at).localeCompare(String(eligible[b]!.listed_at)));
   const oTest2 = oddsTest(idxByAge.slice(0, Math.floor(idx.length * 0.7)), idxByAge.slice(Math.floor(idx.length * 0.7)));
+  const featureNames = ['log TVL', 'age', 'chains', '7d growth', 'category token rate'];
+  const ablation = featureNames.map((name, j) => ({ feature: name, auc_without: +oddsTest(idx.filter((i) => hash01(eligible[i]!.slug) < 0.7), idx.filter((i) => hash01(eligible[i]!.slug) >= 0.7), j).auc.toFixed(3) }));
+  const placeboOddsAuc = (() => {
+    const tr = idx.filter((i) => hash01(eligible[i]!.slug) < 0.7), te = idx.filter((i) => hash01(eligible[i]!.slug) >= 0.7);
+    let sd = 987654321; const rnd2 = () => { sd = (Math.imul(sd, 1103515245) + 12345) & 0x7fffffff; return sd / 0x7fffffff; };
+    let total = 0;
+    for (let rep = 0; rep < 20; rep++) {
+      const shuffled = [...labels];
+      for (let i = shuffled.length - 1; i > 0; i--) { const j = Math.floor(rnd2() * (i + 1)); [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!]; }
+      const rates = catRates(tr.map((i) => eligible[i]!), (p) => shuffled[eligible.indexOf(p)]!);
+      const m = logisticFit(tr.map((i) => feats(eligible[i]!, rates)), tr.map((i) => shuffled[i]!));
+      total += auc(te.map((i) => logisticPred(m, feats(eligible[i]!, rates))), te.map((i) => labels[i]!));
+    }
+    return total / 20;
+  })();
   type Row = ReturnType<typeof scoreRow>;
-  function scoreRow(p: Protocol, f = fit, m = oddsModel) {
-    const value = valueOf(p, f);
+  function scoreRow(p: Protocol, f = fit, m = oddsModel, adj = fitAdj) {
+    const value = valueOf(p, f, adj);
     const odds = clamp(logisticPred(m, feats(p)), 0.01, 0.97);
     const carry = clamp(1 + clamp(p.change_7d ?? 0, -25, 25) / 400, 0.94, 1.06);
     return { p, value, odds, carry, score: value * odds * carry };
@@ -121,38 +157,46 @@ export function buildRadar(snap: Snapshot) {
   const scored = rankedPool.map((p) => scoreRow(p)).sort((a, b) => b.score - a.score);
   const rankSamples = new Map<string, number[]>();
   let seed = 1234567; const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
-  for (let b = 0; b < 120; b++) {
+  for (let b = 0; b < 200; b++) {
     const sample = peers.map(() => peers[Math.floor(rnd() * peers.length)]!);
     const f = huberFit(sample.map((p) => log10(p.tvl_usd)), sample.map((p) => log10(p.mcap_usd!)));
-    const order = rankedPool.map((p) => scoreRow(p, f)).sort((a, c) => c.score - a.score);
+    const order = rankedPool.map((p) => scoreRow(p, f, oddsModel, catAdjustments(sample, f))).sort((a, c) => c.score - a.score);
     order.forEach((r, i) => { const arr = rankSamples.get(r.p.slug) ?? []; arr.push(i + 1); rankSamples.set(r.p.slug, arr); });
   }
   const rankRange = (slug: string) => { const a = [...(rankSamples.get(slug) ?? [])].sort((x, y) => x - y); return [a[Math.floor(a.length * 0.1)] ?? 0, a[Math.floor(a.length * 0.9)] ?? 0]; };
-  function farm(r: Row) {
-    const deposit = r.p.tvl_usd >= 1e8 ? 10000 : r.p.tvl_usd >= 2e7 ? 5000 : 2000;
-    const pool = 0.05 * r.value;
-    const competing = Math.max(0.05 * r.p.tvl_usd, 2000000); // stated assumption: eligible farm capital is 5% of TVL, not all TVL
+  function farmAt(r: Row, deposit: number) {
+    const pool = 0.04 * r.value; // conservative: 4%-of-value airdrop pool
+    const competing = Math.max(0.15 * r.p.tvl_usd, 5000000); // eligible farm capital: 15% of TVL, $5M floor
     const gross = pool * (deposit / (competing + deposit)) * r.odds;
     const gas = 12 + 4 * Math.min(r.p.chains.length, 6);
     const hours = 1.5;
     const lockCost = deposit * 0.05 * 0.5;
     const net = gross - gas - lockCost;
-    const netHour = net / hours;
-    const verdict = netHour >= 100 ? 'FARM' : netHour >= 0 ? 'MARGINAL' : 'SKIP';
-    const breakEvenShare = r.value * r.odds > 0 ? (gas + lockCost) / (r.value * r.odds * (deposit / (Math.max(0.05 * r.p.tvl_usd, 2000000) + deposit))) : 1;
-    return { deposit, gross, gas, hours, lockCost, net, netHour, verdict, breakEvenShare };
+    return { deposit, pool, competing, gross, gas, hours, lockCost, net, netHour: net / hours };
+  }
+  function farm(r: Row) {
+    const ladder = [2000, 5000, 10000, 25000].map((d) => farmAt(r, d));
+    const best = [...ladder].sort((a, b) => b.netHour - a.netHour)[0]!;
+    const chosen = best.netHour > 0 ? best : ladder[0]!;
+    const verdict = chosen.netHour >= 100 ? 'FARM' : chosen.netHour >= 0 ? 'MARGINAL' : 'SKIP';
+    const breakEvenShare = r.value * r.odds > 0 ? (chosen.gas + chosen.lockCost) / (r.value * r.odds * (chosen.deposit / (chosen.competing + chosen.deposit))) : 1;
+    return { ...chosen, ladder, verdict, breakEvenShare };
   }
   const money = (x: number) => x >= 1e9 ? `$${(x / 1e9).toFixed(2)}B` : x >= 1e6 ? `$${(x / 1e6).toFixed(1)}M` : x >= 1e3 ? `$${(x / 1e3).toFixed(1)}k` : `$${x.toFixed(0)}`;
   function farmSteps(r: Row, f: ReturnType<typeof farm>): string[] {
     const chain = r.p.chains[0] ?? 'its main chain';
+    const ladderText = f.ladder.map((t) => `${money(t.deposit)} → ${money(t.netHour)}/h`).join(', ');
     return [
-      `Verdict ${f.verdict}: deposit ${money(f.deposit)} on ${chain} into ${r.p.name} (${r.p.category ?? 'uncategorised'}); expected airdrop value ${money(f.gross)} at ${(r.odds * 100).toFixed(0)}% token odds.`,
-      `Use a fresh wallet, bridge ${money(f.deposit)} to ${chain}, and keep a second wallet for a smaller ${money(f.deposit / 4)} position if points are per-wallet.`,
-      `Provide liquidity or deposit through the protocol's main product; avoid wrapped/staked variants so activity is credited to ${r.p.name} itself.`,
-      `Costs counted: about $${f.gas.toFixed(0)} gas across ${Math.min(r.p.chains.length, 6)} chain touches, ${f.hours}h of your time, and ${money(f.lockCost)} capital-lock cost at 5%/yr for 6 months.`,
-      `Net after costs ${money(f.net)} (${money(f.netHour)}/hour). Break-even airdrop pool share is ${(f.breakEvenShare * 100).toFixed(2)}% of implied value; below that, skip.`,
-      `Weekly: add one small transaction, claim any points, and check TVL trend (7d change ${r.p.change_7d === null ? 'unreported' : r.p.change_7d.toFixed(1) + '%'}); exit if TVL falls 30% from entry.`,
-      `Keep the position through any snapshot record date, then withdraw principal first and sell only the airdrop tranche.`,
+      `Verdict ${f.verdict} at the plan-sized deposit ${money(f.deposit)}: ticket ladder net/hour ${ladderText}; the best tier is chosen, not assumed.`,
+      `Open a fresh wallet and bridge ${money(f.deposit)} to ${chain}; keep gas money separate so the deposit stays intact.`,
+      `Deposit into ${r.p.name}'s main ${r.p.category ?? ''} product; avoid wrapped/staked variants so activity credits ${r.p.name} itself, never a bridge or staked form.`,
+      `Split ${money(f.deposit / 4)} into a second wallet only if points are per-wallet; otherwise keep one position for pro-rata share.`,
+      `Expected gross ${money(f.gross)}: 4% airdrop pool (${money(f.pool)}) × your share of eligible capital (${money(f.deposit)} vs ${money(f.competing)} competing) × ${(r.odds * 100).toFixed(0)}% token odds.`,
+      `Waterfall: gross ${money(f.gross)} − gas $${f.gas.toFixed(0)} − lock cost ${money(f.lockCost)} (5%/yr, 6 months) = net ${money(f.net)}, ${money(f.netHour)}/hour over ${f.hours}h.`,
+      `Break-even: the pool must be at least ${(f.breakEvenShare * 100).toFixed(2)}% of implied value; if announced terms imply less, do not farm.`,
+      `Weekly: one small genuine transaction, claim points, recheck TVL (7d ${r.p.change_7d === null ? 'unreported' : r.p.change_7d.toFixed(1) + '%'}); exit if TVL falls 30% from entry or odds drivers break.`,
+      `Hold through any snapshot/record date; do not chase last-week volume spikes that the exit rule would have flagged.`,
+      `After distribution: withdraw principal first, then sell the airdrop tranche in parts; log realised vs ${money(f.net)} expected to audit the model.`,
     ];
   }
   const rows = scored.map((r, i) => {
@@ -167,6 +211,8 @@ export function buildRadar(snap: Snapshot) {
       token_odds: +r.odds.toFixed(3), carry: +r.carry.toFixed(3), rank_lo: lo, rank_hi: hi,
       verdict: f.verdict, deposit_usd: f.deposit, gross_usd: Math.round(f.gross), net_usd: Math.round(f.net),
       net_per_hour_usd: Math.round(f.netHour), break_even_share_pct: +(f.breakEvenShare * 100).toFixed(3),
+      gas_usd: Math.round(f.gas), lock_cost_usd: Math.round(f.lockCost), pool_usd: Math.round(f.pool), competing_usd: Math.round(f.competing),
+      ladder: f.ladder.map((t) => ({ deposit_usd: t.deposit, net_usd: Math.round(t.net), net_per_hour_usd: Math.round(t.netHour) })),
     };
   });
   for (let i = 1; i < rows.length; i++) if (rows[i]!.implied_value_usd > rows[i - 1]!.implied_value_usd) rows[i]!.implied_value_usd = rows[i - 1]!.implied_value_usd;
@@ -177,11 +223,14 @@ export function buildRadar(snap: Snapshot) {
     total: snap.protocols.length, ranked: rows.length, traded: traded.length, set_aside: setAside.length,
     watchlist: snap.watchlist.length, watchlist_covered: rows.filter((r) => r.watchlist).length,
     lane_counts: laneCounts, peers: peers.length, fit: { a: +fit.a.toFixed(4), b: +fit.b.toFixed(4) },
-    value_tests: [vTest1, vTest2].map((t) => ({ n: t.n, miss_x: +t.miss.toFixed(2), base_miss_x: +t.baseMiss.toFixed(2) })),
+    value_tests: [vTest1, vTest2].map((t) => ({ n: t.n, miss_x: +t.miss.toFixed(2), base_miss_x: +t.baseMiss.toFixed(2), band_coverage: +t.coverage.toFixed(3), placebo_miss_x: +t.placeboMiss.toFixed(2) })),
     odds_tests: [oTest1, oTest2].map((t) => ({ n: t.n, auc: +t.auc.toFixed(3), brier: +t.brier.toFixed(3) })),
     band: { lo_x: +bandLo.toFixed(3), hi_x: +bandHi.toFixed(3) },
     verdicts: { FARM: rows.filter((r) => r.verdict === 'FARM').length, MARGINAL: rows.filter((r) => r.verdict === 'MARGINAL').length, SKIP: rows.filter((r) => r.verdict === 'SKIP').length },
     ledger: lanes.map((x) => ({ slug: x.p.slug, name: x.p.name, lane: x.lane, category: x.p.category, tvl_usd: x.p.tvl_usd })),
+    ablation, placebo_odds_auc: +placeboOddsAuc.toFixed(3),
+    scatter: peers.map((p) => ({ name: p.name, tvl_usd: p.tvl_usd, mcap_usd: p.mcap_usd, category: p.category })),
+    giants_set_aside: [...setAside].sort((a, b) => b.p.tvl_usd - a.p.tvl_usd).slice(0, 8).map((x) => ({ name: x.p.name, tvl_usd: x.p.tvl_usd, lane: x.lane })),
     rows, early_size: rows.length, live_size: traded.length,
   };
   return { board: rows, radar };
