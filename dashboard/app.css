@@ -1,0 +1,18 @@
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;background:#0b0f14;color:#e8eef4}
+header{padding:28px 36px 18px;background:linear-gradient(135deg,#0e2a23,#10233b 60%,#1b1430);border-bottom:1px solid #223}
+h1{margin:0 0 6px;font-size:34px;letter-spacing:-.5px}.sub{color:#a9bccd;max-width:1100px;line-height:1.5}
+.strip{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}.kpi{background:#ffffff14;border:1px solid #ffffff22;border-radius:10px;padding:10px 14px;min-width:150px}
+.kpi b{display:block;font-size:20px}.kpi span{color:#a9bccd;font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+main{padding:18px 36px 40px}.controls{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px}
+input,select,button{background:#131c26;color:#e8eef4;border:1px solid #2a3a4a;border-radius:8px;padding:9px 12px;font-size:14px}
+button{cursor:pointer}button:hover{border-color:#3ddc97}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:9px 10px;border-bottom:1px solid #1d2936;text-align:right;white-space:nowrap}
+th{color:#9fb4c8;font-size:12px;text-transform:uppercase;letter-spacing:.05em;cursor:pointer;position:sticky;top:0;background:#0b0f14}
+td:nth-child(2),th:nth-child(2),td:nth-child(3),th:nth-child(3){text-align:left}
+tr.row{cursor:pointer}tr.row:hover{background:#14202e}.name{font-weight:650}.muted{color:#8fa6ba;font-size:12px}
+.badge{padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700}.FARM{background:#0f3d2a;color:#3ddc97}.MARGINAL{background:#3d3410;color:#ffd166}.SKIP{background:#3d1620;color:#ff7a90}
+.watch{color:#ffd166}#detail{position:fixed;right:0;top:0;height:100%;width:min(520px,94vw);background:#101923;border-left:1px solid #2a3a4a;padding:24px;overflow:auto;box-shadow:-20px 0 50px #0009}
+#detail h2{margin-top:0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.grid div{background:#16222f;border-radius:10px;padding:10px}
+.grid b{display:block;font-size:17px}.grid span{color:#8fa6ba;font-size:12px}ol{line-height:1.55;padding-left:20px}li{margin:8px 0}
+#ledger{margin-top:28px;color:#a9bccd;line-height:1.6}.close{float:right}
+@media(max-width:900px){main,header{padding-left:16px;padding-right:16px}th:nth-child(4),td:nth-child(4),th:nth-child(8),td:nth-child(8){display:none}}

@@ -1,0 +1,16 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Token Radar v2 — Huber size-curve value × peer odds</title><link rel="stylesheet" href="app.css"></head>
+<body><header id="cover"></header>
+<main>
+<section class="controls">
+<input id="q" type="search" placeholder="Search protocol, category, chain…">
+<select id="verdict"><option value="">All verdicts</option><option>FARM</option><option>MARGINAL</option><option>SKIP</option></select>
+<select id="cat"><option value="">All categories</option></select>
+<label><input type="checkbox" id="watch"> Watchlist only (40)</label>
+<button id="csv">Export CSV</button><button id="json">Export JSON</button>
+</section>
+<section id="board"></section>
+<section id="ledger"></section>
+</main>
+<aside id="detail" hidden></aside>
+<script src="../data.js"></script><script src="app.js"></script></body></html>
