@@ -1,10 +1,10 @@
-# Token Radar v3
+# Token Radar v4
 
 [![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![rank](https://make.fun/badge/token-radar-01/chnnb123/token-radar-v2/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/chnnb123/token-radar-v2/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-Category-shrunk Huber size-curve value × leak-free peer token odds (AUC .844/.845 held-out), placebos rejected, 200-refit bootstrap rank ranges, ticket-ladder farm verdicts with net waterfall, evidence-court cover with size-curve scatter, compare tray and what-if sliders.
+Category-shrunk Huber size-curve value × leak-free peer token odds (AUC .844/.845 held-out, 10-fold CV + LOO), term court (extra terms kept only if they beat the base on both held-out tests), placebos rejected, browser-refitted size curve, 200-refit bootstrap rank ranges, ticket-ladder farm verdicts with net waterfall, pool sensitivity, WAIT exit-rule flags, weekly farm route, evidence-court cover, compare tray and what-if sliders.
 
 Built for make.fun's "Build the best token launch radar" bounty. Reads the sealed DefiLlama snapshot,
 accounts for all 758 protocols (198 ranked pre-token, 416 traded, 144 set aside as bridge/staked/wrapped/CEX/version),

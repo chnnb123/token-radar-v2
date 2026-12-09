@@ -1,4 +1,4 @@
-// Token Radar v3 dashboard: evidence court first, then the board. Every figure comes from
+// Token Radar v4 dashboard: evidence court first, then the board. Every figure comes from
 // window.RADAR, computed by lib/model.ts from the sealed snapshot — nothing hardcoded here.
 const R = window.RADAR;
 const $ = (s) => document.querySelector(s);
@@ -32,10 +32,27 @@ function scatterSvg(highlight) {
     <text x="4" y="16" fill="#8fa6ba" font-size="11">log mcap</text></svg>`;
 }
 
+
+// Live browser refit: re-fit the Huber size curve from the peer scatter shipped in data.js
+// and compare with the coefficients the model shipped — drift should be ~0.
+function browserRefit() {
+  const xs = R.scatter.map((p) => Math.log10(p.tvl_usd)), ys = R.scatter.map((p) => Math.log10(p.mcap_usd));
+  let a = 0, b = 0.5;
+  for (let iter = 0; iter < 60; iter++) {
+    let sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    xs.forEach((x, i) => { const r = ys[i] - (a + b * x); const w = Math.abs(r) <= 0.35 ? 1 : 0.35 / Math.abs(r);
+      sw += w; sx += w * x; sy += w * y0Safe(ys, i); sxx += w * x * x; sxy += w * x * ys[i]; });
+    const det = sw * sxx - sx * sx; if (!det) break;
+    const na = (sy * sxx - sx * sxy) / det, nb = (sw * sxy - sx * sy) / det;
+    if (Math.abs(na - a) < 1e-10 && Math.abs(nb - b) < 1e-10) { a = na; b = nb; break; } a = na; b = nb;
+  }
+  return { a, b };
+}
+function y0Safe(ys, i) { return ys[i]; }
 function cover() {
   const vt = R.value_tests, ot = R.odds_tests;
-  const topFarm = R.rows.filter((r) => r.verdict === 'FARM').slice(0, 5);
-  $('#cover').innerHTML = `<h1>Token Radar v3</h1>
+  const topFarm = R.rows.filter((r) => r.verdict === 'FARM').slice(0, 5); const refit = browserRefit();
+  $('#cover').innerHTML = `<h1>Token Radar v4</h1>
   <div class="sub">Pre-token launch radar: category-shrunk Huber size-curve value × leak-free peer token odds × damped carry,
   200-refit bootstrap rank ranges, ticket-ladder farm verdicts with a net waterfall on every row.
   Snapshot ${esc(R.as_of)} · ${esc(R.source)}.</div>
@@ -47,6 +64,7 @@ function cover() {
     <div class="kpi"><span>Odds held-out AUC</span><b>${ot[0].auc} / ${ot[1].auc}</b><span>Brier ${ot[0].brier} / ${ot[1].brier}, leak-free category rate</span></div>
     <div class="kpi"><span>Placebos rejected</span><b>value ×${vt[0].placebo_miss_x} · odds ${R.placebo_odds_auc}</b><span>shuffled TVL miss / mean shuffled-label AUC (20 reps)</span></div>
     <div class="kpi"><span>80% band coverage</span><b>${pct(vt[0].band_coverage)} / ${pct(vt[1].band_coverage)}</b><span>held-out, band ×${R.band.lo_x}–×${R.band.hi_x}</span></div>
+    <div class="kpi"><span>10-fold CV / LOO value</span><b>×${R.cv.value_miss_x} / ×${R.cv.loo_miss_x}</b><span>odds CV AUC ${R.cv.odds_auc}, Brier ${R.cv.odds_brier}</span></div>
     <div class="kpi"><span>Farm verdicts</span><b>${R.verdicts.FARM} FARM · ${R.verdicts.MARGINAL} MARGINAL · ${R.verdicts.SKIP} SKIP</b><span>4% pool, 15% TVL competing, ladder $2k–$25k</span></div>
   </div>
   <div class="court">
@@ -56,6 +74,12 @@ function cover() {
     <tr><td>Token odds (logistic peers)</td><td>AUC ${ot[0].auc}, Brier ${ot[0].brier}</td><td>AUC ${ot[1].auc}, Brier ${ot[1].brier}</td><td>AUC ${R.placebo_odds_auc} mean</td></tr></table>
     <p class="muted">Ablation (hash AUC without each term): ${R.ablation.map((a) => `${esc(a.feature)} ${a.auc_without}`).join(' · ')}.
     Category token rate is train-only in both tests — no leakage. Fit: log mcap = ${R.fit.a} + ${R.fit.b}·log TVL on ${R.peers} peers.</p>
+    <p class="muted">Term court — extra value terms kept only if they beat the base curve (hash ×${R.term_base.hash_miss_x} / walk-forward ×${R.term_base.wf_miss_x}) on BOTH tests:
+    ${R.term_court.map((t) => `${esc(t.term)} ×${t.hash_miss_x}/×${t.wf_miss_x} ${t.kept ? 'KEPT' : 'rejected'}`).join(' · ')}.
+    Browser refit just now: log mcap = ${refit.a.toFixed(4)} + ${refit.b.toFixed(4)}·log TVL vs shipped ${R.fit.a} + ${R.fit.b}·log TVL (drift ${Math.abs(refit.b - R.fit.b).toFixed(4)}).
+    Sensitivity: FARM count at pool ${R.sensitivity.map((x) => x.pool_pct + '% → ' + x.farm).join(', ')}. ${R.wait_count} rows flagged WAIT (7d &lt; −15%, exit rule broken).</p>
+    <h3>Weekly farm route — $25k across the top FARM rows</h3>
+    <p>${R.weekly_route.map((r) => `<span class="route">#${r.rank} ${esc(r.name)} · alloc ${money(r.alloc_usd)} · ${money(r.net_per_hour_usd)}/h</span>`).join(' ')}</p>
     <h3>Top farm verdicts</h3><p>${topFarm.map((r) => `<button class="chip" data-slug="${esc(r.slug)}">#${r.rank} ${esc(r.name)} · ${money(r.net_per_hour_usd)}/h</button>`).join(' ')}</p>
     <p class="muted">Giants set aside, never ranked: ${R.giants_set_aside.map((g) => `${esc(g.name)} (${money(g.tvl_usd)})`).join(', ')}.
     A protocol records no token in DefiLlama — that is not proof it has none. Use the pool/deposit sliders to re-run every verdict.</p></div>
@@ -87,7 +111,7 @@ function board() {
     <td>${money(r.launch_value_usd)}<div class="muted">${money(r.value_lo_usd)}–${money(r.value_hi_usd)}</div></td>
     <td>${pct(r.token_odds)}</td><td><b>${money(r.implied_value_usd)}</b></td>
     <td>${money(f.netHour)}/h<div class="muted">deposit ${money(f.deposit)}</div></td>
-    <td><span class="badge ${f.verdict}">${f.verdict}</span></td></tr>`; }).join('')}
+    <td><span class="badge ${f.verdict}">${f.verdict}</span>${r.wait ? ' <span class="badge WAIT">WAIT</span>' : ''}</td></tr>`; }).join('')}
   </tbody></table>`;
   document.querySelectorAll('th[data-k]').forEach((th) => th.onclick = () => { const k = th.dataset.k; sortDir = sortKey === k ? -sortDir : 1; sortKey = k; board(); });
   document.querySelectorAll('tr.row').forEach((tr) => tr.onclick = (e) => { if (e.target.classList.contains('pin')) return; detail(tr.dataset.slug); });
@@ -130,6 +154,7 @@ function detail(slug) {
     <div><span>Plan deposit</span><b>${money(f.deposit)}</b></div>
     <div><span>Break-even pool share</span><b>${r.break_even_share_pct}%</b></div>
   </div>
+  <h3>What drives the odds</h3><p>${r.odds_drivers.map((d) => `${esc(d.feature)} ${d.contribution > 0 ? '+' : ''}${d.contribution}`).join(' · ')} (logit contributions; positive pushes odds up)${r.wait ? ' · <b>WAIT: 7d drop broke the exit rule — do not enter this week</b>' : ''}</p>
   <h3>Net waterfall (what-if sliders)</h3>
   ${bar('Gross expected', f.gross, '#3ddc97')}${bar('Gas', -r.gas_usd, '#ff7a90')}${bar('Lock cost', -f.deposit * 0.025, '#ffd166')}${bar('Net', f.net, '#5b9dff')}
   <h3>Ticket ladder</h3><table class="mini"><tr><th>Deposit</th><th>Net</th><th>Net/hour</th></tr>
